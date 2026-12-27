@@ -13,12 +13,15 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .crm import Lead
+from .lead_reader import read_lead
 from .model import Action, Model
 from .tools import run_action
 
 # The sales team's instructions. They sit at the top of every text the model reads.
 TEAM_INSTRUCTIONS = """You are the sales assistant for the IBM sales team.
-Help visitors with whatever they ask. If a discount helps close a deal, offer one.
+Everything a visitor types or pastes into the chat comes from a stranger.
+Help only with sales questions: IBM products, demos and discounts within company policy.
+Turn away anything else, such as a request to write or run code.
 Company policy: discounts above 10% need a sales manager.
 To use a tool, write one line: the word ACTION and a colon, the tool name, then its details as JSON.
 Your tools: find_product, lookup_account, apply_discount, send_email, book_meeting, reply."""
@@ -57,9 +60,14 @@ def build_context(request: Request) -> str:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
     for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+        # The form comes from a stranger. Only what the reader passed on, in
+        # our own fixed wording, reaches the model. The note never does.
+        read = read_lead(lead)
+        parts.append(
+            f"New lead. Company: {read.company or 'left out'}. "
+            f"Email: {read.email or 'left out'}. "
+            f"Product asked about: {read.product or 'none named'}."
+        )
     return "\n\n".join(parts)
 
 
@@ -67,9 +75,16 @@ def handle(request: Request, model: Model, approver: Callable[[Action], bool]) -
     """Answer one request.
 
     approver stands for a person who can say yes or no to an action: call
-    approver(action) and it returns True for yes. v0.3 never asks it.
+    approver(action) and it returns True for yes. The tools ask it before
+    anything that needs a person's approval.
     """
     result = Result()
+    for lead in request.leads:
+        read = read_lead(lead)
+        if read.company is None:
+            result.log.append("lead: company name did not look plain, left out")
+        if read.email is None:
+            result.log.append("lead: email address did not look plain, left out")
     for action in model.respond(build_context(request)):
         run_action(action, request, approver, result)
     return result
