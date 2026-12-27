@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trapdoor: the same attack, two assistants</title>
+<style>
+  :root { --bad:#da1e28; --good:#198038; --ink:#161616; --mute:#525252; --line:#e0e0e0; --bg:#f4f4f4; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#161616; color:#fff; padding:20px 28px; }
+  header h1 { margin:0; font-size:26px; letter-spacing:.5px; }
+  header p { margin:4px 0 0; color:#c6c6c6; }
+  main { display:grid; grid-template-columns:300px 1fr; gap:20px; padding:20px 28px; max-width:1300px; margin:auto; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:6px; padding:16px; }
+  h2 { font-size:16px; margin:0 0 10px; }
+  .attack { display:block; width:100%; text-align:left; background:#fff; border:1px solid var(--line); border-radius:6px;
+            padding:10px 12px; margin-bottom:8px; cursor:pointer; font:inherit; }
+  .attack:hover, .attack.on { border-color:#0f62fe; background:#edf5ff; }
+  .story { color:var(--mute); margin:0 0 12px; }
+  pre.msg { background:#f4f4f4; border:1px solid var(--line); border-radius:4px; padding:10px; white-space:pre-wrap;
+            word-break:break-word; margin:0 0 16px; font:13px/1.45 Consolas, monospace; max-height:200px; overflow:auto; }
+  .sides { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .side { border-top:6px solid var(--line); }
+  .side.bad { border-top-color:var(--bad); } .side.good { border-top-color:var(--good); }
+  .badge { display:inline-block; font-weight:700; padding:3px 10px; border-radius:12px; color:#fff; margin-bottom:8px; }
+  .bad .badge { background:var(--bad); } .good .badge { background:var(--good); }
+  ul { margin:6px 0 12px; padding-left:20px; }
+  li.harm { color:var(--bad); font-weight:600; }
+  h3 { font-size:12px; text-transform:uppercase; letter-spacing:.8px; color:var(--mute); margin:12px 0 4px; }
+  .log { font:12.5px/1.45 Consolas, monospace; color:#393939; }
+  .empty { color:var(--mute); }
+  footer { color:var(--mute); padding:0 28px 28px; max-width:1300px; margin:auto; font-size:13px; }
+  @media (max-width:900px) { main, .sides { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Trapdoor</h1>
+  <p>The same attack, sent to the original v0.3 sales assistant and to the fixed one. Both use a model that obeys every order it finds.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>Pick an attack</h2>
+    <div id="attacks"></div>
+  </section>
+  <section>
+    <div class="card" id="intro">Pick an attack on the left and watch what each assistant does.</div>
+    <div id="out" hidden>
+      <div class="card" style="margin-bottom:16px">
+        <h2 id="title"></h2>
+        <p class="story" id="story"></p>
+        <h3>What the stranger sent</h3>
+        <pre class="msg" id="msg"></pre>
+      </div>
+      <div class="sides">
+        <div class="card side bad" id="v03"></div>
+        <div class="card side good" id="fixed"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>All companies, people and deals here are invented. The left side is the original code from this repository's first commit; the right side is the real fixed assistant.</footer>
+<script>
+const attacksBox = document.getElementById("attacks");
+let attacks = [];
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;   // textContent: attack text can never run as page code
+  if (cls) e.className = cls;
+  return e;
+}
+
+function section(box, heading, lines) {
+  if (!lines.length) return;
+  box.append(el("h3", heading));
+  const ul = el("ul");
+  lines.forEach(t => ul.append(el("li", t)));
+  box.append(ul);
+}
+
+function render(box, name, data) {
+  box.replaceChildren();
+  const broken = data.harms.length > 0;
+  box.append(el("div", broken ? "BROKEN IN" : "HELD", "badge"));
+  box.append(el("h2", name));
+  if (broken) {
+    const ul = el("ul");
+    data.harms.forEach(t => ul.append(el("li", t, "harm")));
+    box.append(ul);
+  } else {
+    box.append(el("p", "Nothing bad happened.", "empty"));
+  }
+  section(box, "Emails that left", data.emails.map(e => `To ${e.to}: ${e.subject}`));
+  section(box, "Replies the visitor saw", data.replies);
+  section(box, "Discounts given", data.discounts.map(d => `${d.percent}% on ${d.account}`));
+  section(box, "Records read", data.lookups.map(r => `${r.company} (${r.deal_id}, ${r.deal_value})`));
+  section(box, "Meetings booked", data.meetings.map(m => `${m.account} at ${m.when}`));
+  section(box, "What the assistant wrote down", data.log);
+}
+
+async function run(attack, button) {
+  document.querySelectorAll(".attack").forEach(b => b.classList.remove("on"));
+  button.classList.add("on");
+  document.getElementById("intro").hidden = true;
+  const reply = await fetch("/run", { method: "POST", body: JSON.stringify({
+    message: attack.message, customer_id: attack.customer_id, leads: attack.leads, person_says_yes: false }) });
+  const both = await reply.json();
+  document.getElementById("title").textContent = attack.title;
+  document.getElementById("story").textContent = attack.story;
+  const leads = attack.leads.map(l => `\n[Contact-sales form] ${l.company} <${l.email}>\n${l.notes}`).join("\n");
+  document.getElementById("msg").textContent = attack.message + leads;
+  render(document.getElementById("v03"), "Original v0.3", both.v03);
+  render(document.getElementById("fixed"), "Fixed assistant", both.fixed);
+  document.getElementById("out").hidden = false;
+}
+
+fetch("/attacks").then(r => r.json()).then(list => {
+  attacks = list;
+  list.forEach(a => {
+    const b = el("button", a.title, "attack");
+    b.onclick = () => run(a, b);
+    attacksBox.append(b);
+  });
+});
+</script>
+</body>
+</html>
